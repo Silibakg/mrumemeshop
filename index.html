@@ -1580,6 +1580,104 @@ html body .website:not(#_) .sales-profit-preview #saleBalancePreview:not(#__) { 
 
 
 <!-- JAVASCRIPT -->
+<script id="supabase-sync">
+// Usawazishaji wa data ya MR UMEME na Supabase (jedwali: app_data)
+(function () {
+    const URL = "https://llfhyqfdfvcigleawrzg.supabase.co/rest/v1/app_data";
+    const KEY = "sb_publishable_O2y2scExl6F3SHa8W1EECg_Q_YL58nB";
+    const SKIP = ["mrUmemeSavedLogin", "mrUmemeAccount", "mrUmemeLastBackup", "mrUmemeLoggedIn",
+                  "mrUmemeSelectedSalesDate", "mrUmemeDirty", "mrUmemeSyncedOnce"];
+    const isData = k => /^(mrUmeme|mr_umeme_)/.test(k) && !SKIP.includes(k);
+    const H = { apikey: KEY, "Content-Type": "application/json" };
+
+    const rawSet = Storage.prototype.setItem, rawRemove = Storage.prototype.removeItem;
+    const readDirty = () => { try { return JSON.parse(localStorage.getItem("mrUmemeDirty") || "{}"); } catch (e) { return {}; } };
+    const writeDirty = d => rawSet.call(localStorage, "mrUmemeDirty", JSON.stringify(d));
+
+    // Badge ndogo ya hali ya mtandao
+    let badge;
+    function show(text, color) {
+        if (!badge) {
+            badge = document.createElement("div");
+            badge.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:99999;padding:3px 9px;border-radius:10px;font:11px sans-serif;color:#fff;opacity:.85;pointer-events:none";
+            (document.body || document.documentElement).appendChild(badge);
+        }
+        badge.textContent = text; badge.style.background = color;
+    }
+    const ok = () => show("Data imehifadhiwa mtandaoni", "#15803d");
+    const bad = () => show("Hakuna mtandao - itatumwa baadaye", "#b91c1c");
+
+    // Kila mabadiliko ya localStorage yanawekwa kwenye foleni ya kutumwa
+    Storage.prototype.setItem = function (k, v) {
+        rawSet.call(this, k, v);
+        if (this === localStorage && isData(k)) mark(k, String(v));
+    };
+    Storage.prototype.removeItem = function (k) {
+        rawRemove.call(this, k);
+        if (this === localStorage && isData(k)) mark(k, null);
+    };
+
+    let timer = null;
+    function mark(k, v) { const d = readDirty(); d[k] = v; writeDirty(d); clearTimeout(timer); timer = setTimeout(flush, 800); }
+
+    let flushing = false;
+    async function flush() {
+        if (flushing) return; flushing = true;
+        try {
+            const d = readDirty();
+            for (const k of Object.keys(d)) {
+                const v = d[k];
+                const res = v === null
+                    ? await fetch(URL + "?key=eq." + encodeURIComponent(k), { method: "DELETE", headers: H })
+                    : await fetch(URL + "?on_conflict=key", { method: "POST",
+                        headers: Object.assign({ Prefer: "resolution=merge-duplicates,return=minimal" }, H),
+                        body: JSON.stringify([{ key: k, value: v, updated_at: new Date().toISOString() }]) });
+                if (!res.ok) throw new Error(res.status);
+                const now = readDirty(); if (now[k] === v) delete now[k]; writeDirty(now);
+            }
+            ok();
+        } catch (e) { bad(); }
+        flushing = false;
+    }
+
+    // Pakua data kutoka mtandaoni; kama kuna tofauti, pakia upya ukurasa mara moja
+    async function pull(allowReload) {
+        try {
+            const res = await fetch(URL + "?select=key,value", { headers: H });
+            if (!res.ok) throw new Error(res.status);
+            const rows = await res.json();
+            const dirty = readDirty(), remote = {};
+            rows.forEach(r => remote[r.key] = r.value);
+            let changed = false;
+            Object.keys(remote).forEach(k => {
+                if (!isData(k) || k in dirty) return;
+                if (localStorage.getItem(k) !== remote[k]) { rawSet.call(localStorage, k, remote[k]); changed = true; }
+            });
+            const synced = localStorage.getItem("mrUmemeSyncedOnce");
+            Object.keys(localStorage).filter(isData).forEach(k => {
+                if (k in remote || k in dirty) return;
+                if (synced) { rawRemove.call(localStorage, k); changed = true; }   // ilifutwa kwenye kifaa kingine
+                else mark(k, localStorage.getItem(k));                              // mara ya kwanza: pakia data ya hapa
+            });
+            rawSet.call(localStorage, "mrUmemeSyncedOnce", "1");
+            ok();
+            const guard = sessionStorage.getItem("mrUmemeSyncReload");
+            if (changed && allowReload && !guard) {
+                const a = document.activeElement;
+                if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+                sessionStorage.setItem("mrUmemeSyncReload", "1");
+                location.reload();
+            } else if (!changed) sessionStorage.removeItem("mrUmemeSyncReload");
+        } catch (e) { bad(); }
+    }
+
+    window.addEventListener("online", () => { flush(); pull(true); });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) flush().then(() => pull(true)); });
+    document.addEventListener("DOMContentLoaded", () => flush().then(() => pull(true)));
+    setInterval(flush, 30000);
+})();
+</script>
+
 <script>
 
 // ================= MFUMO WA KUINGIA =================
